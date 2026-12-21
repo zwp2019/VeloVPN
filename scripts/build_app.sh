@@ -4,10 +4,29 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
 
-echo "==> Building release binaries (VeloVPN & velovpn-core)..."
-swift build -c release
+ARCH="${1:-$(uname -m)}"
+APP_DIR="${2:-$ROOT_DIR/build/VeloVPN.app}"
+if [[ "$APP_DIR" != /* ]]; then
+  APP_DIR="$ROOT_DIR/$APP_DIR"
+fi
 
-APP_DIR="$ROOT_DIR/build/VeloVPN.app"
+case "$ARCH" in
+  arm64|x86_64)
+    echo "==> Building release binaries (VeloVPN & velovpn-core) for $ARCH..."
+    swift build -c release --arch "$ARCH"
+    BIN_DIR="$(swift build -c release --arch "$ARCH" --show-bin-path)"
+    ;;
+  universal)
+    echo "==> Building universal release binaries (arm64 + x86_64)..."
+    swift build -c release --arch arm64 --arch x86_64
+    BIN_DIR="$ROOT_DIR/.build/apple/Products/Release"
+    ;;
+  *)
+    echo "错误: 不支持的架构 '$ARCH'，可选: arm64 | x86_64 | universal"
+    exit 2
+    ;;
+esac
+
 OLD_APP_DIR="$ROOT_DIR/build/UniVPNClient.app"
 MACOS_DIR="$APP_DIR/Contents/MacOS"
 RESOURCES_DIR="$APP_DIR/Contents/Resources"
@@ -20,11 +39,14 @@ iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
 rm -rf "$ICONSET_DIR"
 
 echo "==> Assembling app bundle at $APP_DIR..."
-rm -rf "$OLD_APP_DIR" "$MACOS_DIR"
+if [[ "$APP_DIR" == "$ROOT_DIR/build/VeloVPN.app" ]]; then
+  rm -rf "$OLD_APP_DIR"
+fi
+rm -rf "$MACOS_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
-cp ".build/release/VeloVPN" "$MACOS_DIR/VeloVPN"
-cp ".build/release/velovpn-core" "$MACOS_DIR/velovpn-core"
+cp "$BIN_DIR/VeloVPN" "$MACOS_DIR/VeloVPN"
+cp "$BIN_DIR/velovpn-core" "$MACOS_DIR/velovpn-core"
 chmod +x "$MACOS_DIR/VeloVPN" "$MACOS_DIR/velovpn-core"
 
 cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
