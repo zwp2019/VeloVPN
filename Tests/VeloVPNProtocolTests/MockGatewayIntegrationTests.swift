@@ -1,5 +1,5 @@
 import XCTest
-@testable import UniVPNProtocol
+@testable import VeloVPNProtocol
 
 final class MockGatewayIntegrationTests: XCTestCase {
     private var serverProcess: Process?

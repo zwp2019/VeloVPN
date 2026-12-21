@@ -1,6 +1,6 @@
 import Foundation
 import Darwin
-import UniVPNProtocol
+import VeloVPNProtocol
 
 public final class ControlSocket {
     private let lock = NSLock()

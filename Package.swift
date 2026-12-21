@@ -2,31 +2,31 @@
 import PackageDescription
 
 let package = Package(
-    name: "UniVPNClient",
+    name: "VeloVPN",
     platforms: [
         .macOS(.v13)
     ],
     products: [
-        .library(name: "UniVPNProtocol", targets: ["UniVPNProtocol"]),
-        .executable(name: "univpn-core", targets: ["univpn-core"]),
-        .executable(name: "UniVPNApp", targets: ["UniVPNApp"])
+        .library(name: "VeloVPNProtocol", targets: ["VeloVPNProtocol"]),
+        .executable(name: "velovpn-core", targets: ["velovpn-core"]),
+        .executable(name: "VeloVPN", targets: ["VeloVPN"])
     ],
     targets: [
         .target(
-            name: "UniVPNProtocol",
+            name: "VeloVPNProtocol",
             dependencies: []
         ),
         .executableTarget(
-            name: "univpn-core",
-            dependencies: ["UniVPNProtocol"]
+            name: "velovpn-core",
+            dependencies: ["VeloVPNProtocol"]
         ),
         .executableTarget(
-            name: "UniVPNApp",
-            dependencies: ["UniVPNProtocol"]
+            name: "VeloVPN",
+            dependencies: ["VeloVPNProtocol"]
         ),
         .testTarget(
-            name: "UniVPNProtocolTests",
-            dependencies: ["UniVPNProtocol"]
+            name: "VeloVPNProtocolTests",
+            dependencies: ["VeloVPNProtocol"]
         )
     ]
 )

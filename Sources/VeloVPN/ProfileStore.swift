@@ -78,9 +78,21 @@ public final class ProfileStore: ObservableObject {
 
     public init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = appSupport.appendingPathComponent("UniVPNClient", isDirectory: true)
+        let dir = appSupport.appendingPathComponent("VeloVPN", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
-        self.fileURL = dir.appendingPathComponent("profiles.json")
+        let targetURL = dir.appendingPathComponent("profiles.json")
+        let legacyURL = appSupport
+            .appendingPathComponent("UniVPNClient", isDirectory: true)
+            .appendingPathComponent("profiles.json")
+
+        // Automatically migrate saved profiles from old UniVPNClient location
+        if !FileManager.default.fileExists(atPath: targetURL.path),
+           FileManager.default.fileExists(atPath: legacyURL.path) {
+            try? FileManager.default.copyItem(at: legacyURL, to: targetURL)
+            chmod(targetURL.path, 0o600)
+        }
+
+        self.fileURL = targetURL
         load()
     }
 

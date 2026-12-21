@@ -1,6 +1,6 @@
 import Foundation
 import Darwin
-import UniVPNProtocol
+import VeloVPNProtocol
 
 public enum UtunError: LocalizedError {
     case socketFailed(Int32)

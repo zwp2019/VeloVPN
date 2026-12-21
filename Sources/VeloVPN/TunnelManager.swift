@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 import AppKit
-import UniVPNProtocol
+import VeloVPNProtocol
 
 public struct LogEntry: Identifiable, Equatable {
     public let id = UUID()
@@ -22,10 +22,14 @@ public struct LogEntry: Identifiable, Equatable {
 
 @MainActor
 public final class TunnelManager: ObservableObject {
-    public nonisolated static let helperSocketPath = "/var/run/univpn-helper.sock"
-    public nonisolated static let helperInstallPath = "/Library/PrivilegedHelperTools/com.local.univpn.helper"
-    public nonisolated static let helperPlistPath = "/Library/LaunchDaemons/com.local.univpn.helper.plist"
-    public nonisolated static let helperLabel = "com.local.univpn.helper"
+    public nonisolated static let helperSocketPath = "/var/run/velovpn-helper.sock"
+    public nonisolated static let legacyHelperSocketPath = "/var/run/univpn-helper.sock"
+    public nonisolated static let helperInstallPath = "/Library/PrivilegedHelperTools/com.local.velovpn.helper"
+    public nonisolated static let helperPlistPath = "/Library/LaunchDaemons/com.local.velovpn.helper.plist"
+    public nonisolated static let helperLabel = "com.local.velovpn.helper"
+    public nonisolated static let legacyHelperLabel = "com.local.univpn.helper"
+    public nonisolated static let legacyHelperInstallPath = "/Library/PrivilegedHelperTools/com.local.univpn.helper"
+    public nonisolated static let legacyHelperPlistPath = "/Library/LaunchDaemons/com.local.univpn.helper.plist"
 
     @Published public var state: ConnectionState = .disconnected
     @Published public var assignedVIP: String = ""
@@ -93,7 +97,10 @@ public final class TunnelManager: ObservableObject {
 
     public func refreshHelperStatus() {
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            let status = Self.probeDaemonSocket(at: Self.helperSocketPath)
+            var status = Self.probeDaemonSocket(at: Self.helperSocketPath)
+            if !status.alive {
+                status = Self.probeDaemonSocket(at: Self.legacyHelperSocketPath)
+            }
             DispatchQueue.main.async {
                 self?.isHelperInstalled = status.alive
                 self?.helperVersion = status.version
@@ -153,8 +160,8 @@ public final class TunnelManager: ObservableObject {
     public func installHelper(thenConnect profile: UniVPNProfile? = nil) {
         guard !isInstallingHelper else { return }
         guard let coreURL = locateCoreBinary() else {
-            state = .failed("未找到核心引擎 univpn-core")
-            appendLog("ERROR", "未找到核心引擎 univpn-core，无法安装免密后台服务")
+            state = .failed("未找到核心引擎 velovpn-core")
+            appendLog("ERROR", "未找到核心引擎 velovpn-core，无法安装免密后台服务")
             return
         }
 
@@ -183,7 +190,7 @@ public final class TunnelManager: ObservableObject {
         """
 
         let tmpPlist = URL(fileURLWithPath: NSTemporaryDirectory())
-            .appendingPathComponent("univpn-helper-\(UUID().uuidString).plist")
+            .appendingPathComponent("velovpn-helper-\(UUID().uuidString).plist")
         do {
             try plistContent.write(to: tmpPlist, atomically: true, encoding: .utf8)
         } catch {
@@ -201,6 +208,8 @@ public final class TunnelManager: ObservableObject {
         }
 
         let cmd = [
+            "launchctl bootout system/\(Self.legacyHelperLabel) 2>/dev/null || true",
+            "rm -f \(shellQuote(Self.legacyHelperPlistPath)) \(shellQuote(Self.legacyHelperInstallPath)) \(shellQuote(Self.legacyHelperSocketPath))",
             "mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons",
             "cp \(shellQuote(coreURL.path)) \(shellQuote(Self.helperInstallPath))",
             "chown root:wheel \(shellQuote(Self.helperInstallPath))",
@@ -261,7 +270,7 @@ public final class TunnelManager: ObservableObject {
                 self.isHelperInstalled = ready
                 self.helperVersion = version
                 if ready {
-                    self.appendLog("INFO", "免密后台服务安装成功 (v\(version.isEmpty ? "1.1.0" : version))，后续连接无需再输入管理员密码")
+                    self.appendLog("INFO", "免密后台服务安装成功 (v\(version.isEmpty ? "1.2.0" : version))，后续连接无需再输入管理员密码")
                     if let profile = profile {
                         self.connect(profile: profile, allowOneTimePrompt: false)
                     }
@@ -279,7 +288,7 @@ public final class TunnelManager: ObservableObject {
         isInstallingHelper = true
         appendLog("INFO", "正在卸载免密后台服务…")
 
-        let cmd = "launchctl bootout system/\(Self.helperLabel) 2>/dev/null || true; rm -f '\(Self.helperPlistPath)' '\(Self.helperInstallPath)' '\(Self.helperSocketPath)'"
+        let cmd = "launchctl bootout system/\(Self.helperLabel) 2>/dev/null || true; launchctl bootout system/\(Self.legacyHelperLabel) 2>/dev/null || true; rm -f '\(Self.helperPlistPath)' '\(Self.helperInstallPath)' '\(Self.helperSocketPath)' '\(Self.legacyHelperPlistPath)' '\(Self.legacyHelperInstallPath)' '\(Self.legacyHelperSocketPath)'"
         let script = "do shell script \"\(cmd)\" with administrator privileges"
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -378,16 +387,16 @@ public final class TunnelManager: ObservableObject {
         // 1. Handshake diagnostic mode: unprivileged direct child process
         if config.testOnly {
             guard let coreURL = locateCoreBinary() else {
-                state = .failed("未找到核心引擎 univpn-core")
-                appendLog("ERROR", "未找到核心引擎可执行文件 univpn-core")
+                state = .failed("未找到核心引擎 velovpn-core")
+                appendLog("ERROR", "未找到核心引擎可执行文件 velovpn-core")
                 return
             }
             appendLog("INFO", "启动仅握手诊断模式（免管理员权限）")
             do {
-                let sockPath = "/tmp/univpn-ui-\(UUID().uuidString.prefix(8)).sock"
+                let sockPath = "/tmp/velovpn-ui-\(UUID().uuidString.prefix(8)).sock"
                 try setupListeningSocket(at: sockPath)
                 let cfgURL = URL(fileURLWithPath: NSTemporaryDirectory())
-                    .appendingPathComponent("univpn-cfg-\(UUID().uuidString).json")
+                    .appendingPathComponent("velovpn-cfg-\(UUID().uuidString).json")
                 let cfgData = try encoder.encode(config)
                 try cfgData.write(to: cfgURL, options: [.atomic])
                 chmod(cfgURL.path, 0o600)
@@ -413,18 +422,18 @@ public final class TunnelManager: ObservableObject {
         }
 
         guard let coreURL = locateCoreBinary() else {
-            state = .failed("未找到核心引擎 univpn-core")
-            appendLog("ERROR", "未找到核心引擎可执行文件 univpn-core")
+            state = .failed("未找到核心引擎 velovpn-core")
+            appendLog("ERROR", "未找到核心引擎可执行文件 velovpn-core")
             return
         }
 
         appendLog("INFO", "启动核心引擎: \(coreURL.lastPathComponent) (完整 VPN 隧道)")
         do {
-            let sockPath = "/tmp/univpn-ui-\(UUID().uuidString.prefix(8)).sock"
+            let sockPath = "/tmp/velovpn-ui-\(UUID().uuidString.prefix(8)).sock"
             try setupListeningSocket(at: sockPath)
 
             let cfgURL = URL(fileURLWithPath: NSTemporaryDirectory())
-                .appendingPathComponent("univpn-cfg-\(UUID().uuidString).json")
+                .appendingPathComponent("velovpn-cfg-\(UUID().uuidString).json")
             let cfgData = try encoder.encode(config)
             try cfgData.write(to: cfgURL, options: [.atomic])
             chmod(cfgURL.path, 0o600)
@@ -440,8 +449,8 @@ public final class TunnelManager: ObservableObject {
     }
 
     private func connectViaDaemonIfAvailable(config: UniVPNConfig) -> Bool {
-        let path = Self.helperSocketPath
-        guard FileManager.default.fileExists(atPath: path) else {
+        let candidates = [Self.helperSocketPath, Self.legacyHelperSocketPath]
+        guard let path = candidates.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
             isHelperInstalled = false
             return false
         }
@@ -539,13 +548,13 @@ public final class TunnelManager: ObservableObject {
     private func locateCoreBinary() -> URL? {
         let fm = FileManager.default
         if let appDir = Bundle.main.executableURL?.deletingLastPathComponent() {
-            let bundled = appDir.appendingPathComponent("univpn-core")
+            let bundled = appDir.appendingPathComponent("velovpn-core")
             if fm.isExecutableFile(atPath: bundled.path) {
                 return bundled
             }
         }
         let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
-        for rel in [".build/release/univpn-core", ".build/debug/univpn-core"] {
+        for rel in [".build/release/velovpn-core", ".build/debug/velovpn-core"] {
             let candidate = cwd.appendingPathComponent(rel)
             if fm.isExecutableFile(atPath: candidate.path) {
                 return candidate

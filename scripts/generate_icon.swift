@@ -184,46 +184,39 @@ func renderIconImage(pixelSize: Int) -> NSBitmapImageRep {
     cg.setLineWidth(max(1.0, s * 0.010))
     cg.strokePath()
 
-    // Stylized "U" tunnel glyph carved into shield
-    let uWidth = s * 0.175
-    let uTopY = s * 0.615
-    let uCurveY = s * 0.455
-    let uPath = CGMutablePath()
-    uPath.move(to: CGPoint(x: s * 0.5 - uWidth * 0.5, y: uTopY))
-    uPath.addLine(to: CGPoint(x: s * 0.5 - uWidth * 0.5, y: uCurveY))
-    uPath.addArc(
-        center: CGPoint(x: s * 0.5, y: uCurveY),
-        radius: uWidth * 0.5,
-        startAngle: .pi,
-        endAngle: 0,
-        clockwise: false
-    )
-    uPath.addLine(to: CGPoint(x: s * 0.5 + uWidth * 0.5, y: uTopY))
+    // Stylized "V" twin-tunnel chevron emblem carved into shield
+    let vHalfW = s * 0.115
+    let vTopY = s * 0.615
+    let vTipY = s * 0.375
+    let vPath = CGMutablePath()
+    vPath.move(to: CGPoint(x: s * 0.5 - vHalfW, y: vTopY))
+    vPath.addLine(to: CGPoint(x: s * 0.5, y: vTipY))
+    vPath.addLine(to: CGPoint(x: s * 0.5 + vHalfW, y: vTopY))
 
     cg.saveGState()
-    cg.addPath(uPath)
+    cg.addPath(vPath)
     cg.setLineCap(.round)
     cg.setLineJoin(.round)
     cg.setLineWidth(max(2.0, s * 0.056))
     cg.replacePathWithStrokedPath()
     cg.clip()
-    let uColors = [
+    let vColors = [
         CGColor(red: 0.05, green: 0.24, blue: 0.62, alpha: 1.0),
-        CGColor(red: 0.04, green: 0.62, blue: 0.80, alpha: 1.0)
+        CGColor(red: 0.04, green: 0.64, blue: 0.84, alpha: 1.0)
     ] as CFArray
-    let uGrad = CGGradient(colorsSpace: colorSpace, colors: uColors, locations: [0.0, 1.0])!
+    let vGrad = CGGradient(colorsSpace: colorSpace, colors: vColors, locations: [0.0, 1.0])!
     cg.drawLinearGradient(
-        uGrad,
-        start: CGPoint(x: s * 0.5, y: s * 0.34),
-        end: CGPoint(x: s * 0.5, y: s * 0.64),
+        vGrad,
+        start: CGPoint(x: s * 0.5, y: vTipY - s * 0.02),
+        end: CGPoint(x: s * 0.5, y: vTopY + s * 0.02),
         options: []
     )
     cg.restoreGState()
 
-    // Luminous endpoint nodes on top of the "U" representing dual-endpoint VPN tunnel
-    let dotR = s * 0.024
-    for dx in [-uWidth * 0.5, uWidth * 0.5] {
-        let dotRect = CGRect(x: s * 0.5 + dx - dotR, y: uTopY - dotR, width: dotR * 2, height: dotR * 2)
+    // Luminous endpoint nodes on top of the "V" representing dual-endpoint VPN tunnel
+    let dotR = s * 0.025
+    for dx in [-vHalfW, vHalfW] {
+        let dotRect = CGRect(x: s * 0.5 + dx - dotR, y: vTopY - dotR, width: dotR * 2, height: dotR * 2)
         cg.setFillColor(CGColor(red: 0.96, green: 1.0, blue: 1.0, alpha: 1.0))
         cg.fillEllipse(in: dotRect)
     }

@@ -1,5 +1,5 @@
 import XCTest
-@testable import UniVPNProtocol
+@testable import VeloVPNProtocol
 
 final class WireCodecTests: XCTestCase {
     func testFirstConnectExact340ByteLayout() {

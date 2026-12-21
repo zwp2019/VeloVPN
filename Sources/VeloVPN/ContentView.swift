@@ -1,5 +1,5 @@
 import SwiftUI
-import UniVPNProtocol
+import VeloVPNProtocol
 
 public struct ContentView: View {
     @ObservedObject var profileStore: ProfileStore
@@ -184,10 +184,10 @@ public struct ContentView: View {
     private var topBar: some View {
         HStack(spacing: 8) {
             HStack(spacing: 6) {
-                Text("UniVPN")
+                Text("VeloVPN")
                     .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
-                Text("v1.1")
+                Text("v1.2")
                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                     .foregroundColor(.white.opacity(0.5))
                     .padding(.horizontal, 5)

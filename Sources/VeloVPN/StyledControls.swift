@@ -1,5 +1,5 @@
 import SwiftUI
-import UniVPNProtocol
+import VeloVPNProtocol
 
 public enum CyberTheme {
     public static let canvas = Color(red: 0.027, green: 0.043, blue: 0.078)           // #070B14

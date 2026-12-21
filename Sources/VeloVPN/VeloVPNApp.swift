@@ -15,14 +15,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct UniVPNClientApp: App {
+struct VeloVPNApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var profileStore = ProfileStore()
     @StateObject private var tunnelManager = TunnelManager()
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
-        WindowGroup("UniVPN 客户端", id: "main") {
+        WindowGroup("VeloVPN", id: "main") {
             ContentView(profileStore: profileStore, tunnelManager: tunnelManager)
                 .onAppear {
                     let tm = tunnelManager
@@ -35,7 +35,7 @@ struct UniVPNClientApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
 
-        MenuBarExtra("UniVPN", systemImage: menuBarIcon) {
+        MenuBarExtra("VeloVPN", systemImage: menuBarIcon) {
             Text("状态：\(tunnelManager.state.displayText)")
             if !tunnelManager.assignedVIP.isEmpty {
                 Button("复制虚拟 IP：\(tunnelManager.assignedVIP)") {
@@ -56,7 +56,7 @@ struct UniVPNClientApp: App {
                 }
             }
             Divider()
-            Button("退出 UniVPN 客户端") {
+            Button("退出 VeloVPN") {
                 tunnelManager.disconnectImmediatelyForTermination()
                 NSApp.terminate(nil)
             }

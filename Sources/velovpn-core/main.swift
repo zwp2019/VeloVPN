@@ -1,18 +1,18 @@
 import Foundation
 import Darwin
-import UniVPNProtocol
+import VeloVPNProtocol
 
-private let helperVersion = "1.1.1"
+private let helperVersion = "1.2.0"
 
 private func printHelp() {
     let text = """
-    univpn-core \(helperVersion) - 联软 UniVPN (华为 SVN SSL VPN) 协议核心引擎
+    velovpn-core \(helperVersion) - VeloVPN 核心协议引擎（兼容联软 UniVPN / 华为 SVN SSL VPN）
 
     用法:
-      univpn-core --daemon <unix-socket-path>
-      univpn-core --config <path> [--delete-config] [--socket <unix-socket-path>]
-      univpn-core --version
-      univpn-core --help
+      velovpn-core --daemon <unix-socket-path>
+      velovpn-core --config <path> [--delete-config] [--socket <unix-socket-path>]
+      velovpn-core --version
+      velovpn-core --help
 
     选项:
       --daemon <path>    以常驻守护进程模式运行，监听指定 Unix Domain Socket 接收连接指令
