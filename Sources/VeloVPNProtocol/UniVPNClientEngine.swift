@@ -100,7 +100,7 @@ public final class UniVPNClientEngine {
 
     /// Executes full handshake (auto-detects V1 vs Legacy Huawei SVN gateways).
     /// Throws on any failure after cleaning up streams.
-    public func connect(timeout: TimeInterval = 15) throws {
+    public func connect(timeout: TimeInterval = 15, beforeConnect: ((String?) -> Void)? = nil) throws {
         stateLock.lock()
         if running {
             stateLock.unlock()
@@ -126,6 +126,10 @@ public final class UniVPNClientEngine {
             stateLock.lock()
             self.resolvedGatewayIP = resolvedIPv4
             stateLock.unlock()
+
+            // Allow caller (e.g. velovpn-core) to pin the real gateway IP to the physical router
+            // BEFORE opening TLS sockets so proxy TUN interfaces (e.g. Clash Verge) cannot break an established connection.
+            beforeConnect?(resolvedIPv4)
 
             if connectHost != origHost {
                 emitLog("INFO", "正在连接控制通道 \(origHost):\(config.port) (\(connectHost)) …")

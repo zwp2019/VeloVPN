@@ -37,6 +37,7 @@ public final class UtunDevice {
     private var fd: Int32 = -1
     public private(set) var interfaceName: String = ""
     private var installedRoutes: [String] = []
+    private var installedResolverFiles: [String] = []
     private var gatewayBypassHost: String?
     private var tornDown = false
 
@@ -98,11 +99,48 @@ public final class UtunDevice {
         return name
     }
 
+    /// Pins the real VPN gateway IP to the physical default router so TUN proxies / broad routes
+    /// neither intercept nor break the tunnel socket. Safe to call before opening TLS sockets.
+    public func pinGatewayBypassRoute(gatewayIP: String?, log: ((String, String) -> Void)? = nil) {
+        guard let gwIP = gatewayIP, !gwIP.isEmpty else { return }
+
+        lock.lock()
+        let alreadyPinned = (gatewayBypassHost == gwIP)
+        lock.unlock()
+        if alreadyPinned { return }
+
+        if DNSResolver.isFakeIPv4(gwIP) {
+            log?("WARN", "跳过为 Fake-IP 网关 (\(gwIP)) 添加直连保护路由，避免中断代理 TUN 转发")
+            return
+        }
+
+        guard let defaultRouter = DNSResolver.defaultGatewayIPv4(), !defaultRouter.isEmpty else {
+            return
+        }
+        if DNSResolver.isFakeIPv4(defaultRouter) {
+            log?("WARN", "当前默认网关为 Fake-IP (\(defaultRouter))，跳过添加直连保护路由")
+            return
+        }
+
+        do {
+            try Self.runCommand("/sbin/route", ["-n", "add", "-host", gwIP, defaultRouter])
+            lock.lock()
+            gatewayBypassHost = gwIP
+            lock.unlock()
+            log?("INFO", "已保护网关直连路由: \(gwIP)/32 -> \(defaultRouter)")
+        } catch {
+            // Non-fatal if host route already exists
+            log?("WARN", "添加网关直连保护路由跳过 (\(gwIP)): \(error.localizedDescription)")
+        }
+    }
+
     public func configure(
         vip: String,
         mtu: Int = 1300,
         routes: [String],
         gatewayIP: String? = nil,
+        dnsServers: [String] = [],
+        dnsDomains: [String] = [],
         log: ((String, String) -> Void)? = nil
     ) throws -> [String] {
         guard !interfaceName.isEmpty else {
@@ -116,20 +154,8 @@ public final class UtunDevice {
         )
         log?("INFO", "已配置虚拟网卡 \(interfaceName): \(vip)/32 (MTU \(mtu))")
 
-        // Pin VPN gateway IP to the original default router so broad routes never loop the tunnel into itself
-        if let gwIP = gatewayIP, !gwIP.isEmpty,
-           let defaultRouter = DNSResolver.defaultGatewayIPv4() {
-            do {
-                try Self.runCommand("/sbin/route", ["-n", "add", "-host", gwIP, defaultRouter])
-                lock.lock()
-                gatewayBypassHost = gwIP
-                lock.unlock()
-                log?("INFO", "已保护网关直连路由: \(gwIP)/32 -> \(defaultRouter)")
-            } catch {
-                // Non-fatal if host route already exists
-                log?("WARN", "添加网关直连保护路由跳过 (\(gwIP)): \(error.localizedDescription)")
-            }
-        }
+        // Ensure VPN gateway IP is pinned to the original default router (no-op if already pinned before connect)
+        pinGatewayBypassRoute(gatewayIP: gatewayIP, log: log)
 
         var added: [String] = []
         var seen = Set<String>()
@@ -157,7 +183,70 @@ public final class UtunDevice {
                 log?("WARN", "添加路由 \(parsed.normalized) 失败: \(error.localizedDescription)")
             }
         }
+
+        configureScopedDNS(dnsServers: dnsServers, dnsDomains: dnsDomains, log: log)
         return added
+    }
+
+    /// Configures macOS scoped resolvers (/etc/resolver/<domain>) so corporate domains resolve via gateway DNS over utun,
+    /// bypassing public DNS and proxy TUN Fake-IP (e.g. Clash Verge 198.18.0.0/15).
+    private func configureScopedDNS(dnsServers: [String], dnsDomains: [String], log: ((String, String) -> Void)?) {
+        let validServers = dnsServers.filter {
+            DNSResolver.isIPv4Literal($0) && $0 != "0.0.0.0" && !DNSResolver.isFakeIPv4($0)
+        }
+        guard !validServers.isEmpty else {
+            if !dnsDomains.isEmpty {
+                log?("WARN", "网关未下发有效的内部 DNS，内网域名可能无法解析（如 Clash Fake-IP 开启，请检查网关 DNS）")
+            }
+            return
+        }
+        guard !dnsDomains.isEmpty else { return }
+
+        let resolverDir = "/etc/resolver"
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: resolverDir) {
+            do {
+                try fm.createDirectory(atPath: resolverDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+            } catch {
+                log?("WARN", "创建 /etc/resolver 目录失败: \(error.localizedDescription)")
+                return
+            }
+        }
+
+        var contentLines = ["# Managed by VeloVPN (auto-removed on disconnect)"]
+        for server in validServers {
+            contentLines.append("nameserver \(server)")
+        }
+        let content = contentLines.joined(separator: "\n") + "\n"
+
+        var installedAny = false
+        var seenDomains = Set<String>()
+        for rawDomain in dnsDomains {
+            guard let domain = DNSResolver.extractBaseDomain(from: rawDomain), !seenDomains.contains(domain) else {
+                continue
+            }
+            seenDomains.insert(domain)
+            let path = "\(resolverDir)/\(domain)"
+            if fm.fileExists(atPath: path) {
+                log?("WARN", "跳过分域 DNS \(path)：文件已存在，避免覆盖用户配置")
+                continue
+            }
+            do {
+                try content.write(toFile: path, atomically: true, encoding: .utf8)
+                chmod(path, 0o644)
+                lock.lock()
+                installedResolverFiles.append(path)
+                lock.unlock()
+                installedAny = true
+                log?("INFO", "已配置分域 DNS (*.\(domain)) -> \(validServers.joined(separator: ", "))")
+            } catch {
+                log?("WARN", "写入分域 DNS \(path) 失败: \(error.localizedDescription)")
+            }
+        }
+
+        if installedAny {
+            _ = try? Self.runCommand("/usr/bin/dscacheutil", ["-flushcache"])
+        }
     }
 
     /// Blocking read returning raw IPv4 packet (strips 4-byte BSD AF_INET header).
@@ -212,9 +301,22 @@ public final class UtunDevice {
         let ifname = interfaceName
         let routesToDelete = installedRoutes
         installedRoutes.removeAll()
+        let resolversToDelete = installedResolverFiles
+        installedResolverFiles.removeAll()
         let bypassHost = gatewayBypassHost
         gatewayBypassHost = nil
         lock.unlock()
+
+        var removedResolver = false
+        for path in resolversToDelete {
+            if unlink(path) == 0 {
+                removedResolver = true
+                log?("INFO", "已移除分域 DNS: \(path)")
+            }
+        }
+        if removedResolver {
+            _ = try? Self.runCommand("/usr/bin/dscacheutil", ["-flushcache"])
+        }
 
         for cidr in routesToDelete.reversed() {
             do {

@@ -94,6 +94,7 @@ private final class ActiveTunnelSession {
         let config = engine.config
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
+            var engineFailedEmitted = false
             do {
                 var openedIfname: String?
                 if !config.testOnly {
@@ -108,11 +109,24 @@ private final class ActiveTunnelSession {
                     sessionDetails = details
                 }
 
-                try self.engine.connect(timeout: 15)
+                self.engine.onState = { [weak self] st in
+                    if case .failed = st {
+                        engineFailedEmitted = true
+                    }
+                    self?.sender.send(.state(st))
+                }
+
+                try self.engine.connect(timeout: 15, beforeConnect: { [weak self] resolvedIP in
+                    guard let self = self, !config.testOnly else { return }
+                    self.utun.pinGatewayBypassRoute(gatewayIP: resolvedIP) { [weak self] lvl, msg in
+                        self?.emitLog(lvl, msg)
+                    }
+                })
 
                 let sessionVIP = sessionDetails?.vip ?? self.engine.currentVIP()
                 let sessionFingerprint = sessionDetails?.serverCertFingerprint ?? self.engine.currentCertFingerprint()
                 let gatewayRoutes = sessionDetails?.gatewayRoutes ?? []
+                let gatewayDNS = sessionDetails?.gatewayDNS ?? []
                 let resolvedGWIP = sessionDetails?.resolvedGatewayIP ?? self.engine.currentResolvedGatewayIP()
                 let protoGen = sessionDetails?.protocolGeneration
 
@@ -123,11 +137,21 @@ private final class ActiveTunnelSession {
                     }
                     mergedRoutes.append(contentsOf: config.splitRoutes)
 
+                    var dnsDomains: [String] = []
+                    if let d = DNSResolver.extractBaseDomain(from: config.host) {
+                        dnsDomains.append(d)
+                    }
+                    if let d = DNSResolver.extractBaseDomain(from: config.domain), !dnsDomains.contains(d) {
+                        dnsDomains.append(d)
+                    }
+
                     let configuredRoutes = try self.utun.configure(
                         vip: sessionVIP,
                         mtu: 1300,
                         routes: mergedRoutes,
                         gatewayIP: resolvedGWIP,
+                        dnsServers: gatewayDNS,
+                        dnsDomains: dnsDomains,
                         log: { [weak self] lvl, msg in self?.emitLog(lvl, msg) }
                     )
                     self.sender.send(.sessionInfo(
@@ -165,7 +189,14 @@ private final class ActiveTunnelSession {
                     ))
                 }
             } catch {
+                if self.engine.isConnected() {
+                    self.engine.disconnect()
+                }
                 self.utun.teardown { [weak self] lvl, msg in self?.emitLog(lvl, msg) }
+                if !engineFailedEmitted {
+                    self.emitLog("ERROR", error.localizedDescription)
+                    self.sender.send(.state(.failed(error.localizedDescription)))
+                }
             }
         }
     }
@@ -518,11 +549,17 @@ do {
         sessionDetails = details
     }
 
-    try engine.connect(timeout: 15)
+    try engine.connect(timeout: 15, beforeConnect: { resolvedIP in
+        guard !config.testOnly else { return }
+        utun.pinGatewayBypassRoute(gatewayIP: resolvedIP) { lvl, msg in
+            emitLog(lvl, msg)
+        }
+    })
 
     let sessionVIP = sessionDetails?.vip ?? engine.currentVIP()
     let sessionFingerprint = sessionDetails?.serverCertFingerprint ?? engine.currentCertFingerprint()
     let gatewayRoutes = sessionDetails?.gatewayRoutes ?? []
+    let gatewayDNS = sessionDetails?.gatewayDNS ?? []
     let resolvedGWIP = sessionDetails?.resolvedGatewayIP ?? engine.currentResolvedGatewayIP()
     let protoGen = sessionDetails?.protocolGeneration
 
@@ -534,11 +571,21 @@ do {
         }
         mergedRoutes.append(contentsOf: config.splitRoutes)
 
+        var dnsDomains: [String] = []
+        if let d = DNSResolver.extractBaseDomain(from: config.host) {
+            dnsDomains.append(d)
+        }
+        if let d = DNSResolver.extractBaseDomain(from: config.domain), !dnsDomains.contains(d) {
+            dnsDomains.append(d)
+        }
+
         configuredRoutes = try utun.configure(
             vip: sessionVIP,
             mtu: 1300,
             routes: mergedRoutes,
             gatewayIP: resolvedGWIP,
+            dnsServers: gatewayDNS,
+            dnsDomains: dnsDomains,
             log: { lvl, msg in emitLog(lvl, msg) }
         )
         ipc.send(.sessionInfo(

@@ -4,12 +4,68 @@ import Darwin
 public enum DNSResolver {
     private static let fallbackServers = ["223.5.5.5", "119.29.29.29", "8.8.8.8"]
 
-    public static func isIPLiteral(_ host: String) -> Bool {
+    public static func isIPv4Literal(_ host: String) -> Bool {
         var v4 = in_addr()
-        if inet_pton(AF_INET, host, &v4) == 1 { return true }
+        return inet_pton(AF_INET, host, &v4) == 1
+    }
+
+    public static func isIPLiteral(_ host: String) -> Bool {
+        if isIPv4Literal(host) { return true }
         var v6 = in6_addr()
         if inet_pton(AF_INET6, host, &v6) == 1 { return true }
         return false
+    }
+
+    /// Extracts the parent DNS domain for scoped /etc/resolver configuration (e.g. "vpn.corp.com" -> "corp.com").
+    public static func extractBaseDomain(from host: String) -> String? {
+        let trimmed = host
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            .lowercased()
+        guard !trimmed.isEmpty, !isIPLiteral(trimmed) else { return nil }
+
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-")
+        guard trimmed.unicodeScalars.allSatisfy({ allowed.contains($0) }),
+              !trimmed.contains("..") else {
+            return nil
+        }
+
+        let labels = trimmed.split(separator: ".").map(String.init)
+        guard labels.count >= 2 else { return nil }
+        for label in labels {
+            if label.isEmpty || label.hasPrefix("-") || label.hasSuffix("-") {
+                return nil
+            }
+        }
+
+        if labels.count >= 3 {
+            let multiPartSuffixes: Set<String> = [
+                "com.cn", "net.cn", "org.cn", "gov.cn", "edu.cn", "ac.cn",
+                "co.uk", "org.uk", "ac.uk", "gov.uk",
+                "co.jp", "ne.jp", "or.jp",
+                "com.hk", "com.tw", "com.sg", "com.au"
+            ]
+            let tail2 = "\(labels[labels.count - 2]).\(labels[labels.count - 1])"
+            if multiPartSuffixes.contains(tail2) {
+                return labels.suffix(3).joined(separator: ".")
+            }
+            return labels.suffix(2).joined(separator: ".")
+        }
+
+        return labels.joined(separator: ".")
+    }
+
+    /// Detects RFC 2544 benchmark range (198.18.0.0/15), widely used as Fake-IP by proxy TUN apps (e.g. Clash/mihomo/Surge).
+    public static func isFakeIPv4(_ ip: String) -> Bool {
+        let parts = ip.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4,
+              let a = UInt8(parts[0]),
+              let b = UInt8(parts[1]),
+              UInt8(parts[2]) != nil,
+              UInt8(parts[3]) != nil else {
+            return false
+        }
+        return a == 198 && (b == 18 || b == 19)
     }
 
     public static func resolveHost(
@@ -22,15 +78,20 @@ public enum DNSResolver {
         }
 
         // 1. Try system DNS with a strict 2.5s timeout so unreachable corporate DNS doesn't hang forever
-        if let sysIP = resolveWithSystem(trimmed, timeout: 2.5) {
+        let sysIP = resolveWithSystem(trimmed, timeout: 2.5)
+        if let sysIP = sysIP, !isFakeIPv4(sysIP) {
             return (sysIP, nil)
         }
 
-        log?("WARN", "系统 DNS 解析 \(trimmed) 超时或失败，尝试备用 DNS…")
+        if let fakeIP = sysIP {
+            log?("WARN", "检测到系统 DNS 返回了 Fake-IP (\(fakeIP))（可能是代理软件 TUN 模式接管），尝试绕过并解析真实 IP…")
+        } else {
+            log?("WARN", "系统 DNS 解析 \(trimmed) 超时或失败，尝试备用 DNS…")
+        }
 
-        // 2. Build fallback DNS list: local default gateway first, then public DNS
+        // 2. Build fallback DNS list: local default gateway first (bypasses TUN proxy), then public DNS
         var servers: [String] = []
-        if let gw = defaultGatewayIPv4(), isIPLiteral(gw) {
+        if let gw = defaultGatewayIPv4(), isIPLiteral(gw), !isFakeIPv4(gw) {
             servers.append(gw)
         }
         for s in fallbackServers where !servers.contains(s) {
@@ -39,9 +100,18 @@ public enum DNSResolver {
 
         for server in servers {
             if let ip = queryUDP(host: trimmed, server: server, timeout: 2.0) {
+                if isFakeIPv4(ip) {
+                    log?("WARN", "备用 DNS (\(server)) 仍返回 Fake-IP (\(ip))，继续尝试下一个…")
+                    continue
+                }
                 log?("INFO", "备用 DNS (\(server)) 解析成功: \(trimmed) -> \(ip)")
                 return (ip, server)
             }
+        }
+
+        if let fakeIP = sysIP {
+            log?("WARN", "未能绕过 Fake-IP 解析出 \(trimmed) 的真实 IP，将继续使用 \(fakeIP)（不会强行绑定物理网关路由）")
+            return (fakeIP, nil)
         }
 
         log?("WARN", "备用 DNS 均未能解析 \(trimmed)，继续使用原域名尝试连接")

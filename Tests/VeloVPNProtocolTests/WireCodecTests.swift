@@ -286,6 +286,20 @@ final class WireCodecTests: XCTestCase {
         XCTAssertNil(DNSResolver.parseDNSARecord(response: resp, expectedID: 0x9999))
     }
 
+    func testFakeIPv4Detection() {
+        XCTAssertTrue(DNSResolver.isFakeIPv4("198.18.0.1"))
+        XCTAssertTrue(DNSResolver.isFakeIPv4("198.18.0.23"))
+        XCTAssertTrue(DNSResolver.isFakeIPv4("198.19.255.254"))
+        XCTAssertFalse(DNSResolver.isFakeIPv4("198.17.255.255"))
+        XCTAssertFalse(DNSResolver.isFakeIPv4("198.20.0.1"))
+        XCTAssertFalse(DNSResolver.isFakeIPv4("203.0.113.10"))
+        XCTAssertFalse(DNSResolver.isFakeIPv4("not-an-ip"))
+        XCTAssertEqual(DNSResolver.extractBaseDomain(from: "vpn.example.com"), "example.com")
+        XCTAssertEqual(DNSResolver.extractBaseDomain(from: "vpn.corp.com.cn"), "corp.com.cn")
+        XCTAssertNil(DNSResolver.extractBaseDomain(from: "203.0.113.10"))
+        XCTAssertNil(DNSResolver.extractBaseDomain(from: "localhost"))
+    }
+
     func testIPCCommandAndEventSerialization() throws {
         let cfg = UniVPNConfig(host: "gw.test", port: 2000, username: "u", password: "p", allowInsecureTLS: true, testOnly: true)
         let cmdData = try JSONEncoder().encode(IPCCommand.connect(cfg))
