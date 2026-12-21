@@ -7,115 +7,129 @@ public struct ContentView: View {
 
     @State private var selectedProfileID: UUID?
     @State private var draftProfile = UniVPNProfile()
-    @State private var activeTab = 0 // 0 = 配置, 1 = 日志
-    @State private var showPassword = false
-    @State private var showAdvanced = false
+    @State private var activeTab = 0      // 0=连接, 1=高级, 2=日志
+    @State private var logFilter = 0      // 0=全部, 1=WARN+, 2=ERROR
     @State private var showHelperPrompt = false
     @State private var toastMessage: String?
-    @State private var pulse = false
+    @State private var isHoveringCore = false
+    @State private var pulseWave = false
+    @State private var spinAngle: Double = 0
 
     public init(profileStore: ProfileStore, tunnelManager: TunnelManager) {
         self.profileStore = profileStore
         self.tunnelManager = tunnelManager
     }
 
-    private var accentColor: Color {
-        switch tunnelManager.state {
-        case .connected: return Color(red: 0.08, green: 0.72, blue: 0.48)
-        case .failed: return Color(red: 0.90, green: 0.28, blue: 0.26)
-        case .connecting, .authenticating, .requestingVIP, .openingDataChannel, .disconnecting:
-            return Color(red: 0.95, green: 0.62, blue: 0.14)
-        case .disconnected: return Color(red: 0.12, green: 0.46, blue: 0.92)
-        }
-    }
+    private var stateAccent: Color { CyberTheme.stateAccent(tunnelManager.state) }
+    private var stateSecondary: Color { CyberTheme.stateSecondary(tunnelManager.state) }
 
-    private var heroGradient: LinearGradient {
-        switch tunnelManager.state {
-        case .connected:
-            return LinearGradient(
-                colors: [Color(red: 0.05, green: 0.40, blue: 0.36), Color(red: 0.07, green: 0.62, blue: 0.48)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-        case .failed:
-            return LinearGradient(
-                colors: [Color(red: 0.46, green: 0.12, blue: 0.15), Color(red: 0.78, green: 0.22, blue: 0.24)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-        case .connecting, .authenticating, .requestingVIP, .openingDataChannel, .disconnecting:
-            return LinearGradient(
-                colors: [Color(red: 0.16, green: 0.28, blue: 0.56), Color(red: 0.78, green: 0.48, blue: 0.12)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-        case .disconnected:
-            return LinearGradient(
-                colors: [Color(red: 0.06, green: 0.16, blue: 0.36), Color(red: 0.07, green: 0.42, blue: 0.66)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-        }
-    }
-
-    private var shieldSymbol: String {
+    private var coreSymbol: String {
         switch tunnelManager.state {
         case .connected: return "lock.shield.fill"
         case .failed: return "exclamationmark.shield.fill"
         case .connecting, .authenticating, .requestingVIP, .openingDataChannel, .disconnecting:
-            return "shield.lefthalf.filled"
-        case .disconnected: return "shield.fill"
+            return "wave.3.right"
+        case .disconnected: return "power"
+        }
+    }
+
+    private var filteredLogs: [LogEntry] {
+        switch logFilter {
+        case 1: return tunnelManager.logs.filter { $0.level == "WARN" || $0.level == "ERROR" }
+        case 2: return tunnelManager.logs.filter { $0.level == "ERROR" }
+        default: return tunnelManager.logs
         }
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            heroCard
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
+        ZStack {
+            ambientBackground
 
-            if !tunnelManager.isHelperInstalled && !draftProfile.testOnly && !tunnelManager.state.isActive {
-                helperSetupBanner
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-            }
+            VStack(spacing: 0) {
+                topBar
+                    .padding(.horizontal, 18)
+                    .padding(.top, 28) // space for macOS traffic lights under hiddenTitleBar
+                    .padding(.bottom, 6)
 
-            if case .failed(let msg) = tunnelManager.state {
-                errorBanner(msg)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-            }
+                orbitalHeroSection
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, 12)
 
-            // Tab Switcher
-            HStack(spacing: 10) {
-                Picker("", selection: $activeTab) {
-                    Text("连接配置").tag(0)
-                    Text("运行日志 (\(tunnelManager.logs.count))").tag(1)
+                if !tunnelManager.isHelperInstalled && !draftProfile.testOnly && !tunnelManager.state.isActive {
+                    helperStrip
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 10)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
 
-                if let toast = toastMessage {
-                    Text(toast)
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(.green)
-                        .transition(.opacity)
+                if case .failed(let msg) = tunnelManager.state {
+                    errorStrip(msg)
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 10)
                 }
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
 
-            if activeTab == 0 {
-                configTabView
-            } else {
-                logsTabView
+                // Sliding Navigation Tabs
+                NeonSegmentedControl(
+                    selection: $activeTab,
+                    items: [
+                        NeonSegmentItem(id: 0, title: "连接", icon: "bolt.shield"),
+                        NeonSegmentItem(id: 1, title: "高级", icon: "slider.horizontal.3"),
+                        NeonSegmentItem(id: 2, title: "日志 (\(tunnelManager.logs.count))", icon: "terminal")
+                    ],
+                    activeGradient: tunnelManager.state == .connected ? CyberTheme.connectedGradient : CyberTheme.primaryGradient
+                )
+                .padding(.horizontal, 18)
+                .padding(.bottom, 12)
+
+                // Active Tab Body
+                Group {
+                    switch activeTab {
+                    case 0:
+                        connectTab
+                    case 1:
+                        advancedTab
+                    default:
+                        logsTab
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            // Floating Toast
+            if let toast = toastMessage {
+                VStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(CyberTheme.emerald)
+                        Text(toast)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(
+                        Capsule()
+                            .fill(Color(red: 0.05, green: 0.09, blue: 0.16).opacity(0.95))
+                            .overlay(Capsule().strokeBorder(CyberTheme.emerald.opacity(0.45), lineWidth: 0.8))
+                            .shadow(color: Color.black.opacity(0.4), radius: 10, y: 4)
+                    )
+                    .padding(.top, 36)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .allowsHitTesting(false)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .frame(minWidth: 460, minHeight: 650)
+        .frame(minWidth: 440, minHeight: 680)
+        .preferredColorScheme(.dark)
         .onAppear {
             if let first = profileStore.profiles.first {
                 selectedProfileID = first.id
                 draftProfile = first
             }
-            pulse = true
+            pulseWave = true
+            withAnimation(.linear(duration: 2.2).repeatForever(autoreverses: false)) {
+                spinAngle = 360
+            }
         }
         .alert("启用免密连接服务", isPresented: $showHelperPrompt) {
             Button("安装后台服务并连接（推荐）") {
@@ -130,554 +144,731 @@ public struct ContentView: View {
         }
     }
 
-    // MARK: - Hero Status Card
+    // MARK: - Ambient Dynamic Background
 
-    private var heroCard: some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 14) {
-                // Shield Emblem with subtle pulse while connecting / connected
-                ZStack {
-                    if tunnelManager.state.isTransitioning || tunnelManager.state == .connected {
-                        Circle()
-                            .stroke(Color.white.opacity(0.32), lineWidth: 2)
-                            .frame(width: 56, height: 56)
-                            .scaleEffect(pulse ? 1.18 : 0.94)
-                            .opacity(pulse ? 0.0 : 0.75)
-                            .animation(
-                                .easeInOut(duration: 1.4).repeatForever(autoreverses: false),
-                                value: pulse
-                            )
-                    }
+    private var ambientBackground: some View {
+        ZStack {
+            CyberTheme.canvas.ignoresSafeArea()
+
+            Circle()
+                .fill(stateAccent.opacity(tunnelManager.state == .connected ? 0.24 : 0.18))
+                .frame(width: 340, height: 340)
+                .blur(radius: 90)
+                .offset(x: -110, y: -230)
+
+            Circle()
+                .fill(stateSecondary.opacity(0.20))
+                .frame(width: 320, height: 320)
+                .blur(radius: 95)
+                .offset(x: 140, y: -150)
+
+            Circle()
+                .fill(CyberTheme.cobalt.opacity(0.08))
+                .frame(width: 380, height: 380)
+                .blur(radius: 110)
+                .offset(x: 0, y: 280)
+
+            // Subtle vignette border around window
+            LinearGradient(
+                colors: [Color.white.opacity(0.03), Color.clear, Color.black.opacity(0.22)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+        }
+        .animation(.easeInOut(duration: 0.7), value: tunnelManager.state)
+    }
+
+    // MARK: - Minimal Top Bar
+
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text("UniVPN")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                Text("v1.1")
+                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.5))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Color.white.opacity(0.08))
+                    .cornerRadius(5)
+                if !tunnelManager.protocolGeneration.isEmpty {
+                    Text(tunnelManager.protocolGeneration)
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(stateAccent)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(stateAccent.opacity(0.16))
+                        .overlay(Capsule().strokeBorder(stateAccent.opacity(0.35), lineWidth: 0.6))
+                        .clipShape(Capsule())
+                }
+            }
+
+            Spacer()
+
+            // Helper Status Pill
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                    activeTab = 1
+                }
+            } label: {
+                HStack(spacing: 5) {
                     Circle()
-                        .fill(Color.white.opacity(0.16))
-                        .frame(width: 52, height: 52)
-                    Image(systemName: shieldSymbol)
-                        .font(.system(size: 26, weight: .semibold))
-                        .foregroundColor(.white)
+                        .fill(tunnelManager.isHelperInstalled ? CyberTheme.emerald : CyberTheme.amber)
+                        .frame(width: 6, height: 6)
+                        .shadow(color: tunnelManager.isHelperInstalled ? CyberTheme.emerald : CyberTheme.amber, radius: 4)
+                    Text(tunnelManager.isHelperInstalled ? "免密已就绪" : "需一次授权")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundColor(.white.opacity(0.78))
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .glassCard(cornerRadius: 20, fillOpacity: 0.055)
+            }
+            .buttonStyle(.plain)
+            .help("查看后台免密服务状态")
+        }
+    }
+
+    // MARK: - Orbital Power Core Hero
+
+    private var orbitalHeroSection: some View {
+        VStack(spacing: 12) {
+            ZStack {
+                // Expanding pulse ring when connecting or connected
+                if tunnelManager.state.isTransitioning || tunnelManager.state == .connected {
+                    Circle()
+                        .stroke(stateAccent.opacity(0.45), lineWidth: 1.5)
+                        .frame(width: 112, height: 112)
+                        .scaleEffect(pulseWave ? 1.48 : 0.92)
+                        .opacity(pulseWave ? 0.0 : 0.72)
+                        .animation(.easeOut(duration: 1.9).repeatForever(autoreverses: false), value: pulseWave)
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text("UniVPN 客户端")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundColor(.white)
-                        if !tunnelManager.protocolGeneration.isEmpty {
-                            Text(tunnelManager.protocolGeneration)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.white.opacity(0.22))
-                                .cornerRadius(6)
-                        }
-                    }
+                // Soft aura glow behind orb
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [stateAccent.opacity(tunnelManager.state == .connected ? 0.42 : (isHoveringCore ? 0.34 : 0.22)), Color.clear],
+                            center: .center,
+                            startRadius: 24,
+                            endRadius: 82
+                        )
+                    )
+                    .frame(width: 164, height: 164)
 
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(tunnelManager.state == .connected ? Color.green : (tunnelManager.state == .disconnected ? Color.white.opacity(0.6) : accentColor))
-                            .frame(width: 7, height: 7)
-                        Text(tunnelManager.state.displayText)
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(.white.opacity(0.92))
-                        if tunnelManager.isHelperInstalled {
-                            Text("· 免密已就绪")
-                                .font(.caption2)
-                                .foregroundColor(.white.opacity(0.78))
-                        }
-                    }
+                // Outer decorative dashed orbital track
+                Circle()
+                    .strokeBorder(
+                        style: StrokeStyle(lineWidth: 1, dash: [3, 6])
+                    )
+                    .foregroundColor(.white.opacity(0.14))
+                    .frame(width: 122, height: 122)
 
-                    if !draftProfile.host.trimmingCharacters(in: .whitespaces).isEmpty {
-                        Text("\(draftProfile.host):\(draftProfile.port)")
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.72))
-                            .lineLimit(1)
-                    }
+                // Rotating neon arc while transitioning
+                if tunnelManager.state.isTransitioning || tunnelManager.isInstallingHelper {
+                    Circle()
+                        .trim(from: 0.0, to: 0.32)
+                        .stroke(
+                            AngularGradient(
+                                colors: [stateAccent.opacity(0), stateAccent],
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 2.8, lineCap: .round)
+                        )
+                        .frame(width: 108, height: 108)
+                        .rotationEffect(.degrees(spinAngle))
+                } else {
+                    Circle()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [stateAccent.opacity(0.65), stateSecondary.opacity(0.18)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: 1.6
+                        )
+                        .frame(width: 108, height: 108)
                 }
 
-                Spacer()
-
-                // Primary Connect / Disconnect Button
+                // Interactive Core Button
                 Button {
                     handleConnectToggle()
                 } label: {
-                    HStack(spacing: 6) {
-                        if tunnelManager.state.isTransitioning || tunnelManager.isInstallingHelper {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(tunnelManager.state.isActive ? .red : Color(red: 0.06, green: 0.25, blue: 0.56))
-                        } else {
-                            Image(systemName: tunnelManager.state.isActive ? "stop.fill" : "bolt.fill")
-                                .font(.system(size: 12, weight: .bold))
+                    ZStack {
+                        Circle()
+                            .fill(
+                                LinearGradient(
+                                    colors: tunnelManager.state == .connected
+                                        ? [Color(red: 0.07, green: 0.56, blue: 0.44), Color(red: 0.08, green: 0.34, blue: 0.32)]
+                                        : (tunnelManager.state.isActive
+                                            ? [Color(red: 0.24, green: 0.18, blue: 0.10), Color(red: 0.12, green: 0.12, blue: 0.20)]
+                                            : [Color(red: 0.10, green: 0.22, blue: 0.44), Color(red: 0.06, green: 0.11, blue: 0.22)])
+                                    ,
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        LinearGradient(
+                                            colors: [Color.white.opacity(0.38), stateAccent.opacity(0.28), Color.clear],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        ),
+                                        lineWidth: 1.2
+                                    )
+                            )
+                            .shadow(color: stateAccent.opacity(tunnelManager.state == .connected ? 0.55 : 0.25), radius: 18, y: 4)
+
+                        VStack(spacing: 4) {
+                            if tunnelManager.isInstallingHelper {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: coreSymbol)
+                                    .font(.system(size: 27, weight: .semibold))
+                                    .foregroundStyle(
+                                        LinearGradient(
+                                            colors: [.white, stateAccent.opacity(0.92)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                            }
+                            Text(coreActionLabel)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.84))
                         }
-                        Text(tunnelManager.state.isActive ? "断开" : "连接")
-                            .font(.system(size: 13, weight: .semibold))
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .foregroundColor(tunnelManager.state.isActive ? Color(red: 0.78, green: 0.16, blue: 0.18) : Color(red: 0.05, green: 0.22, blue: 0.52))
-                    .background(Color.white.opacity(0.96))
-                    .cornerRadius(10)
-                    .shadow(color: Color.black.opacity(0.18), radius: 4, y: 2)
+                    .frame(width: 90, height: 90)
+                    .scaleEffect(isHoveringCore ? 1.05 : 1.0)
+                    .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
                 .disabled(tunnelManager.state == .disconnecting || tunnelManager.isInstallingHelper)
+                .onHover { inside in
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                        isHoveringCore = inside
+                    }
+                }
+                .help(tunnelManager.state.isActive ? "点击断开 VPN 连接" : "点击建立 VPN 连接")
+            }
+            .frame(height: 142)
+
+            // Status Headline
+            VStack(spacing: 3) {
+                Text(tunnelManager.state.displayText)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                let endpoint = draftProfile.host.trimmingCharacters(in: .whitespacesAndNewlines)
+                Text(endpoint.isEmpty ? "请填写远程网关地址与凭据" : "\(endpoint):\(draftProfile.port)")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.48))
+                    .lineLimit(1)
             }
 
+            // Connected Telemetry Grid
             if case .connected = tunnelManager.state {
                 HStack(spacing: 8) {
-                    telemetryPill(
+                    telemetryTile(
                         title: "虚拟 IP",
                         value: tunnelManager.assignedVIP.isEmpty ? "-" : tunnelManager.assignedVIP,
+                        icon: "network",
                         copiable: !tunnelManager.assignedVIP.isEmpty
                     )
-                    telemetryPill(
+                    telemetryTile(
                         title: "网卡 · 路由",
                         value: tunnelManager.activeRoutes.isEmpty
                             ? (tunnelManager.interfaceName.isEmpty ? "-" : tunnelManager.interfaceName)
-                            : "\(tunnelManager.interfaceName) · \(tunnelManager.activeRoutes.count)条"
+                            : "\(tunnelManager.interfaceName) · \(tunnelManager.activeRoutes.count)",
+                        icon: "point.topleft.down.to.point.bottomright.curvepath"
                     )
-                    telemetryPill(
-                        title: "在线时长",
-                        value: TunnelManager.formatDuration(tunnelManager.connectedSeconds)
+                    telemetryTile(
+                        title: "时长",
+                        value: TunnelManager.formatDuration(tunnelManager.connectedSeconds),
+                        icon: "clock"
                     )
-                    telemetryPill(
-                        title: "↑/↓ 流量",
-                        value: "\(TunnelManager.formatBytes(tunnelManager.txBytes)) / \(TunnelManager.formatBytes(tunnelManager.rxBytes))"
+                    telemetryTile(
+                        title: "↑ / ↓",
+                        value: "\(TunnelManager.formatBytes(tunnelManager.txBytes))/\(TunnelManager.formatBytes(tunnelManager.rxBytes))",
+                        icon: "arrow.up.arrow.down"
                     )
                 }
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        .padding(16)
-        .background(heroGradient)
-        .cornerRadius(16)
-        .shadow(color: Color.black.opacity(0.16), radius: 10, y: 4)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.8)
-        )
+        .padding(.vertical, 6)
+        .animation(.spring(response: 0.35, dampingFraction: 0.82), value: tunnelManager.state)
     }
 
-    private func telemetryPill(title: String, value: String, copiable: Bool = false) -> some View {
+    private var coreActionLabel: String {
+        if tunnelManager.isInstallingHelper { return "安装中" }
+        switch tunnelManager.state {
+        case .connected: return "断开"
+        case .connecting, .authenticating, .requestingVIP, .openingDataChannel: return "取消"
+        case .disconnecting: return "断开中"
+        case .failed: return "重试"
+        case .disconnected: return "点击连接"
+        }
+    }
+
+    private func telemetryTile(title: String, value: String, icon: String, copiable: Bool = false) -> some View {
         Button {
             if copiable {
                 tunnelManager.copyText(value)
-                showToast("已复制 IP")
+                showToast("已复制虚拟 IP")
             }
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 10))
-                    .foregroundColor(.white.opacity(0.72))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 4) {
+                    Image(systemName: icon)
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundColor(CyberTheme.emerald.opacity(0.85))
+                    Text(title)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundColor(.white.opacity(0.45))
+                }
                 Text(value)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundColor(.white)
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.95))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.72)
             }
             .padding(.horizontal, 9)
-            .padding(.vertical, 7)
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.14))
-            .cornerRadius(9)
+            .glassCard(cornerRadius: 11, fillOpacity: 0.065)
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(CyberTheme.emerald.opacity(0.18), lineWidth: 0.6)
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(copiable ? "点击复制虚拟 IP" : title)
     }
 
-    // MARK: - Helper Setup Banner
+    // MARK: - Banners
 
-    private var helperSetupBanner: some View {
+    private var helperStrip: some View {
         HStack(spacing: 10) {
             Image(systemName: "key.slash.fill")
-                .font(.system(size: 15))
-                .foregroundColor(.orange)
+                .font(.system(size: 13))
+                .foregroundColor(CyberTheme.amber)
             VStack(alignment: .leading, spacing: 1) {
-                Text("不想每次连接都输管理员密码？")
-                    .font(.caption.weight(.semibold))
-                Text("一键安装后台服务（仅授权一次），之后静默连接。")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                Text("启用后台免密服务")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.94))
+                Text("仅授权一次，之后连接不再弹出密码框")
+                    .font(.system(size: 10))
+                    .foregroundColor(.white.opacity(0.50))
             }
             Spacer()
             Button {
                 tunnelManager.installHelper(thenConnect: nil)
             } label: {
-                if tunnelManager.isInstallingHelper {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Text("一键启用")
-                        .font(.caption.weight(.semibold))
-                }
+                Text(tunnelManager.isInstallingHelper ? "安装中…" : "一键启用")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundColor(.black.opacity(0.88))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
+                    .background(
+                        Capsule()
+                            .fill(LinearGradient(colors: [CyberTheme.amber, Color(red: 1.0, green: 0.82, blue: 0.36)], startPoint: .leading, endPoint: .trailing))
+                    )
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
+            .buttonStyle(.plain)
             .disabled(tunnelManager.isInstallingHelper)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(Color.orange.opacity(0.10))
-        .cornerRadius(11)
+        .glassCard(cornerRadius: 12, fillOpacity: 0.06)
         .overlay(
-            RoundedRectangle(cornerRadius: 11)
-                .stroke(Color.orange.opacity(0.28), lineWidth: 0.7)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(CyberTheme.amber.opacity(0.32), lineWidth: 0.8)
         )
     }
 
-    private func errorBanner(_ message: String) -> some View {
+    private func errorStrip(_ message: String) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundColor(.red)
+                .font(.system(size: 12))
+                .foregroundColor(CyberTheme.crimson)
                 .padding(.top, 1)
             Text(message)
-                .font(.caption)
-                .foregroundColor(.red)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundColor(CyberTheme.crimson.opacity(0.95))
                 .textSelection(.enabled)
             Spacer()
         }
-        .padding(10)
-        .background(Color.red.opacity(0.08))
-        .cornerRadius(10)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(Color.red.opacity(0.22), lineWidth: 0.6)
-        )
-    }
-
-    // MARK: - Config Tab
-
-    private var configTabView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                profileBar
-                credentialsCard
-                advancedCard
-                liveLogTicker
-            }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
-        }
-    }
-
-    private var profileBar: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "folder.fill")
-                .font(.caption)
-                .foregroundColor(.secondary)
-            Picker("", selection: Binding(
-                get: { selectedProfileID ?? profileStore.profiles.first?.id ?? draftProfile.id },
-                set: { newID in
-                    selectedProfileID = newID
-                    if let found = profileStore.profiles.first(where: { $0.id == newID }) {
-                        draftProfile = found
-                    }
-                }
-            )) {
-                ForEach(profileStore.profiles) { p in
-                    Text(p.name.isEmpty ? "未命名网关" : p.name).tag(p.id)
-                }
-            }
-            .labelsHidden()
-            .frame(maxWidth: .infinity)
-
-            Button {
-                let p = UniVPNProfile(name: "新网关 \(profileStore.profiles.count + 1)")
-                profileStore.upsert(p)
-                selectedProfileID = p.id
-                draftProfile = p
-                showToast("已新建")
-            } label: {
-                Image(systemName: "plus")
-            }
-            .help("新建配置")
-
-            Button {
-                saveDraftProfile()
-                showToast("已保存")
-            } label: {
-                Image(systemName: "square.and.arrow.down")
-            }
-            .help("保存当前配置")
-
-            Button {
-                profileStore.delete(id: draftProfile.id)
-                if let first = profileStore.profiles.first {
-                    selectedProfileID = first.id
-                    draftProfile = first
-                }
-                showToast("已删除")
-            } label: {
-                Image(systemName: "trash")
-            }
-            .help("删除当前配置")
-        }
-        .controlSize(.small)
-    }
-
-    private var credentialsCard: some View {
-        let disabled = tunnelManager.state.isActive
-        return VStack(spacing: 0) {
-            labeledInputRow(icon: "tag.fill", label: "配置名称") {
-                TextField("例如 公司内网", text: $draftProfile.name)
-                    .textFieldStyle(.plain)
-            }
-            Divider().padding(.leading, 38)
-            HStack(spacing: 0) {
-                labeledInputRow(icon: "globe", label: "远程网关地址") {
-                    TextField("vpn.company.com 或 IP", text: $draftProfile.host)
-                        .textFieldStyle(.plain)
-                }
-                Divider().frame(height: 30)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("端口")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundColor(.secondary)
-                    TextField("443", text: $draftProfile.port)
-                        .textFieldStyle(.plain)
-                        .font(.system(.body, design: .monospaced))
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .frame(width: 92)
-            }
-            Divider().padding(.leading, 38)
-            labeledInputRow(icon: "person.fill", label: "登录账号") {
-                TextField("请输入用户名", text: $draftProfile.username)
-                    .textFieldStyle(.plain)
-            }
-            Divider().padding(.leading, 38)
-            labeledInputRow(icon: "lock.fill", label: "密码") {
-                HStack(spacing: 6) {
-                    if showPassword {
-                        TextField("请输入密码", text: $draftProfile.password)
-                            .textFieldStyle(.plain)
-                    } else {
-                        SecureField("请输入密码", text: $draftProfile.password)
-                            .textFieldStyle(.plain)
-                    }
-                    Button {
-                        showPassword.toggle()
-                    } label: {
-                        Image(systemName: showPassword ? "eye.slash" : "eye")
-                            .foregroundColor(.secondary)
-                            .font(.caption)
-                    }
-                    .buttonStyle(.borderless)
-                    .help(showPassword ? "隐藏密码" : "显示密码")
-                }
-            }
-            Divider()
-            HStack {
-                Toggle("记住密码（0600 权限仅存本机）", isOn: $draftProfile.rememberPassword)
-                    .font(.caption)
-                    .toggleStyle(.checkbox)
-                Spacer()
-                Text(draftProfile.testOnly ? "诊断模式" : "TUN 隧道模式")
-                    .font(.caption2.weight(.medium))
-                    .foregroundColor(draftProfile.testOnly ? .orange : accentColor)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background((draftProfile.testOnly ? Color.orange : accentColor).opacity(0.12))
-                    .cornerRadius(6)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-        }
-        .disabled(disabled)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .cornerRadius(13)
-        .overlay(
-            RoundedRectangle(cornerRadius: 13)
-                .stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.6)
-        )
-    }
-
-    private func labeledInputRow<Content: View>(icon: String, label: String, @ViewBuilder content: () -> Content) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon)
-                .font(.system(size: 13))
-                .foregroundColor(.accentColor.opacity(0.85))
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundColor(.secondary)
-                content()
-            }
-        }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-    }
-
-    private var advancedCard: some View {
-        DisclosureGroup(isExpanded: $showAdvanced) {
-            VStack(alignment: .leading, spacing: 10) {
-                Divider()
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("运行模式")
-                        .font(.caption2.weight(.medium))
-                        .foregroundColor(.secondary)
-                    Picker("", selection: $draftProfile.testOnly) {
-                        Text("完整 VPN 隧道 (utun)").tag(false)
-                        Text("仅握手诊断 (免权限)").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("认证域 (Domain，可选)")
-                        .font(.caption2.weight(.medium))
-                        .foregroundColor(.secondary)
-                    TextField("通常留空，默认使用网关地址", text: $draftProfile.domain)
-                        .textFieldStyle(.roundedBorder)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("附加分流网段 (每行一个 IPv4 CIDR)")
-                        .font(.caption2.weight(.medium))
-                        .foregroundColor(.secondary)
-                    TextEditor(text: $draftProfile.splitRoutesText)
-                        .font(.system(.caption, design: .monospaced))
-                        .frame(height: 64)
-                        .padding(4)
-                        .background(Color(nsColor: .textBackgroundColor))
-                        .cornerRadius(6)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(Color(nsColor: .separatorColor), lineWidth: 0.5)
-                        )
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Toggle("自动应用网关下发路由", isOn: $draftProfile.useGatewayRoutes)
-                    Toggle("允许自签名网关证书", isOn: $draftProfile.allowInsecureTLS)
-                    Toggle("兼容旧版 TLS (TLS 1.0/1.1)", isOn: $draftProfile.allowLegacyTLS)
-                    Toggle("V1 数据包添加 8 字节零前缀", isOn: $draftProfile.useDataZeroPrefix)
-                    Toggle("输出详细协议调试日志", isOn: $draftProfile.verboseProtocolLogs)
-                }
-                .font(.caption)
-
-                Divider()
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("免密后台服务 (LaunchDaemon)")
-                            .font(.caption.weight(.semibold))
-                        Text(tunnelManager.isHelperInstalled
-                             ? "运行中\(tunnelManager.helperVersion.isEmpty ? "" : " · v\(tunnelManager.helperVersion)")"
-                             : "未安装（每次连接需输入管理员密码）")
-                            .font(.caption2)
-                            .foregroundColor(tunnelManager.isHelperInstalled ? .green : .secondary)
-                    }
-                    Spacer()
-                    if tunnelManager.isHelperInstalled {
-                        Button("更新") {
-                            tunnelManager.installHelper(thenConnect: nil)
-                        }
-                        .controlSize(.small)
-                        Button("卸载", role: .destructive) {
-                            tunnelManager.uninstallHelper()
-                        }
-                        .controlSize(.small)
-                    } else {
-                        Button("安装") {
-                            tunnelManager.installHelper(thenConnect: nil)
-                        }
-                        .controlSize(.small)
-                        .buttonStyle(.borderedProminent)
-                    }
-                }
-                .disabled(tunnelManager.isInstallingHelper)
-            }
-            .padding(.top, 6)
-            .disabled(tunnelManager.state.isActive)
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "slider.horizontal.3")
-                    .foregroundColor(.secondary)
-                Text("高级设置与后台服务")
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-            }
-        }
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .cornerRadius(13)
+        .glassCard(cornerRadius: 11, fillOpacity: 0.07)
         .overlay(
-            RoundedRectangle(cornerRadius: 13)
-                .stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(CyberTheme.crimson.opacity(0.35), lineWidth: 0.8)
         )
     }
 
-    private var liveLogTicker: some View {
-        Button {
-            activeTab = 1
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "terminal")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                Text(tunnelManager.latestLogSummary.isEmpty ? "暂无运行日志，点击查看日志控制台" : tunnelManager.latestLogSummary)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+    // MARK: - Tab 0: Connect
+
+    private var connectTab: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 12) {
+                // Custom Glass Dropdown + Action Icon Buttons
+                HStack(spacing: 8) {
+                    GlassDropdown(
+                        profiles: profileStore.profiles,
+                        selectedID: selectedProfileID,
+                        disabled: tunnelManager.state.isActive,
+                        onSelect: { profile in
+                            selectedProfileID = profile.id
+                            draftProfile = profile
+                        },
+                        onCreateNew: {
+                            let p = UniVPNProfile(name: "新网关 \(profileStore.profiles.count + 1)")
+                            profileStore.upsert(p)
+                            selectedProfileID = p.id
+                            draftProfile = p
+                            showToast("已新建配置")
+                        }
+                    )
+
+                    GlassIconButton(icon: "square.and.arrow.down", help: "保存当前配置") {
+                        saveDraftProfile()
+                        showToast("配置已保存")
+                    }
+                    .disabled(tunnelManager.state.isActive)
+
+                    GlassIconButton(icon: "trash", help: "删除当前配置", destructive: true) {
+                        profileStore.delete(id: draftProfile.id)
+                        if let first = profileStore.profiles.first {
+                            selectedProfileID = first.id
+                            draftProfile = first
+                        }
+                        showToast("已删除配置")
+                    }
+                    .disabled(tunnelManager.state.isActive)
+                }
+
+                // Glass Credentials Card
+                VStack(spacing: 8) {
+                    GlassInputField(
+                        icon: "tag.fill",
+                        label: "配置名称",
+                        placeholder: "例如 公司内网",
+                        text: $draftProfile.name
+                    )
+
+                    HStack(spacing: 8) {
+                        GlassInputField(
+                            icon: "globe",
+                            label: "远程网关地址",
+                            placeholder: "vpn.company.com 或 IP",
+                            text: $draftProfile.host,
+                            monospace: true
+                        )
+                        GlassInputField(
+                            label: "端口",
+                            placeholder: "443",
+                            text: $draftProfile.port,
+                            monospace: true
+                        )
+                        .frame(width: 88)
+                    }
+
+                    GlassInputField(
+                        icon: "person.fill",
+                        label: "登录账号",
+                        placeholder: "请输入用户名",
+                        text: $draftProfile.username
+                    )
+
+                    GlassPasswordField(
+                        label: "密码",
+                        placeholder: "请输入密码",
+                        text: $draftProfile.password
+                    )
+
+                    HStack(spacing: 8) {
+                        CyberToggle("记住密码（仅存本机）", isOn: $draftProfile.rememberPassword, tint: CyberTheme.cyan)
+                        Text(draftProfile.testOnly ? "诊断模式" : "TUN 隧道")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(draftProfile.testOnly ? CyberTheme.amber : CyberTheme.cyan)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background((draftProfile.testOnly ? CyberTheme.amber : CyberTheme.cyan).opacity(0.14))
+                            .clipShape(Capsule())
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.top, 2)
+                }
+                .padding(12)
+                .glassCard(cornerRadius: 16, fillOpacity: 0.048)
+                .disabled(tunnelManager.state.isActive)
+
+                // Live Terminal Ticker (1-line jump to Logs)
+                Button {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.8)) {
+                        activeTab = 2
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(tunnelManager.latestLogSummary.isEmpty ? Color.white.opacity(0.25) : stateAccent)
+                            .frame(width: 6, height: 6)
+                            .shadow(color: tunnelManager.latestLogSummary.isEmpty ? .clear : stateAccent, radius: 4)
+                        Text(tunnelManager.latestLogSummary.isEmpty ? "等待连接… 点击打开实时日志控制台" : tunnelManager.latestLogSummary)
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundColor(.white.opacity(0.58))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .foregroundColor(.white.opacity(0.32))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9.5)
+                    .glassCard(cornerRadius: 11, fillOpacity: 0.038)
+                }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .cornerRadius(10)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.6)
-            )
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
         }
-        .buttonStyle(.plain)
     }
 
-    // MARK: - Logs Tab
+    // MARK: - Tab 1: Advanced
 
-    private var logsTabView: some View {
-        VStack(spacing: 8) {
+    private var advancedTab: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 12) {
+                // Mode & Routing Card
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeader("运行模式", icon: "cpu")
+                    NeonSegmentedControl(
+                        selection: Binding(
+                            get: { draftProfile.testOnly ? 1 : 0 },
+                            set: { draftProfile.testOnly = ($0 == 1) }
+                        ),
+                        items: [
+                            NeonSegmentItem(id: 0, title: "完整 VPN 隧道 (utun)", icon: "network"),
+                            NeonSegmentItem(id: 1, title: "仅握手诊断", icon: "stethoscope")
+                        ],
+                        compact: true
+                    )
+
+                    GlassInputField(
+                        icon: "building.2.fill",
+                        label: "认证域 (Domain，可选)",
+                        placeholder: "通常留空，默认使用网关地址",
+                        text: $draftProfile.domain
+                    )
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("附加分流网段（每行一个 IPv4 CIDR）")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.45))
+                        TextEditor(text: $draftProfile.splitRoutesText)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .foregroundColor(CyberTheme.cyan.opacity(0.95))
+                            .scrollContentBackground(.hidden)
+                            .padding(8)
+                            .frame(height: 68)
+                            .background(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(CyberTheme.terminalBg)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.7)
+                            )
+                    }
+                }
+                .padding(13)
+                .glassCard(cornerRadius: 16, fillOpacity: 0.048)
+                .disabled(tunnelManager.state.isActive)
+
+                // Protocol Switches Card
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeader("协议与安全选项", icon: "shield.lefthalf.filled")
+                    CyberToggle("自动应用网关下发路由", subtitle: "合并 Legacy REQVIP 下发的内网网段", isOn: $draftProfile.useGatewayRoutes)
+                    rowDivider
+                    CyberToggle("允许自签名网关证书", subtitle: "数据通道仍强制绑定同一证书指纹", isOn: $draftProfile.allowInsecureTLS)
+                    rowDivider
+                    CyberToggle("兼容旧版 TLS (TLS 1.0/1.1)", isOn: $draftProfile.allowLegacyTLS)
+                    rowDivider
+                    CyberToggle("V1 数据包添加 8 字节零前缀", isOn: $draftProfile.useDataZeroPrefix)
+                    rowDivider
+                    CyberToggle("输出详细协议调试日志", isOn: $draftProfile.verboseProtocolLogs)
+                }
+                .padding(13)
+                .glassCard(cornerRadius: 16, fillOpacity: 0.048)
+                .disabled(tunnelManager.state.isActive)
+
+                // LaunchDaemon Management Card
+                VStack(alignment: .leading, spacing: 10) {
+                    sectionHeader("免密后台服务 (LaunchDaemon)", icon: "gearshape.2.fill")
+                    HStack(spacing: 10) {
+                        Circle()
+                            .fill(tunnelManager.isHelperInstalled ? CyberTheme.emerald : CyberTheme.amber)
+                            .frame(width: 8, height: 8)
+                            .shadow(color: tunnelManager.isHelperInstalled ? CyberTheme.emerald : CyberTheme.amber, radius: 5)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(tunnelManager.isHelperInstalled
+                                 ? "守护进程运行中\(tunnelManager.helperVersion.isEmpty ? "" : " · v\(tunnelManager.helperVersion)")"
+                                 : "尚未安装后台服务")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.92))
+                            Text(tunnelManager.isHelperInstalled
+                                 ? "连接与断开全程静默，无需重复输入密码"
+                                 : "安装后可免去每次连接时的管理员密码弹窗")
+                                .font(.system(size: 10))
+                                .foregroundColor(.white.opacity(0.45))
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 8) {
+                        if tunnelManager.isHelperInstalled {
+                            Button {
+                                tunnelManager.installHelper(thenConnect: nil)
+                            } label: {
+                                Text("更新服务")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .glassCard(cornerRadius: 9, fillOpacity: 0.09)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                tunnelManager.uninstallHelper()
+                            } label: {
+                                Text("卸载")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(CyberTheme.crimson)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 7)
+                                    .glassCard(cornerRadius: 9, fillOpacity: 0.07)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .strokeBorder(CyberTheme.crimson.opacity(0.32), lineWidth: 0.7)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button {
+                                tunnelManager.installHelper(thenConnect: nil)
+                            } label: {
+                                Text(tunnelManager.isInstallingHelper ? "正在安装…" : "一键安装免密服务")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .fill(CyberTheme.primaryGradient)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .disabled(tunnelManager.isInstallingHelper)
+                }
+                .padding(13)
+                .glassCard(cornerRadius: 16, fillOpacity: 0.048)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 18)
+        }
+    }
+
+    // MARK: - Tab 2: Logs Console
+
+    private var logsTab: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                NeonSegmentedControl(
+                    selection: $logFilter,
+                    items: [
+                        NeonSegmentItem(id: 0, title: "全部"),
+                        NeonSegmentItem(id: 1, title: "警告+"),
+                        NeonSegmentItem(id: 2, title: "错误")
+                    ],
+                    compact: true
+                )
+                .frame(width: 190)
+
+                Spacer()
+
+                GlassIconButton(icon: "doc.on.doc", help: "复制全部日志") {
+                    tunnelManager.copyAllLogs()
+                    showToast("已复制日志")
+                }
+                .disabled(tunnelManager.logs.isEmpty)
+
+                GlassIconButton(icon: "trash", help: "清空日志", destructive: true) {
+                    tunnelManager.clearLogs()
+                }
+                .disabled(tunnelManager.logs.isEmpty)
+            }
+
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 4) {
-                        if tunnelManager.logs.isEmpty {
-                            Text("暂无日志")
-                                .font(.caption.monospaced())
-                                .foregroundColor(.secondary)
-                                .padding(12)
+                    LazyVStack(alignment: .leading, spacing: 5) {
+                        if filteredLogs.isEmpty {
+                            VStack(spacing: 6) {
+                                Image(systemName: "terminal")
+                                    .font(.system(size: 20))
+                                    .foregroundColor(.white.opacity(0.22))
+                                Text("暂无日志记录")
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundColor(.white.opacity(0.32))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 48)
                         } else {
-                            ForEach(tunnelManager.logs) { entry in
+                            ForEach(filteredLogs) { entry in
                                 HStack(alignment: .top, spacing: 8) {
                                     Text(entry.formattedTime)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(.white.opacity(0.32))
                                     Text(entry.level)
-                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                                         .foregroundColor(.white)
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 1.5)
-                                        .background(logColor(for: entry.level))
-                                        .cornerRadius(4)
+                                        .background(logBadgeColor(entry.level))
+                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                                     Text(entry.message)
+                                        .foregroundColor(.white.opacity(0.88))
                                         .textSelection(.enabled)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(size: 10.5, design: .monospaced))
                                 .id(entry.id)
                             }
                         }
                     }
-                    .padding(10)
+                    .padding(11)
                 }
-                .background(Color(nsColor: .textBackgroundColor))
-                .cornerRadius(12)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(CyberTheme.terminalBg)
                 )
-                .onChange(of: tunnelManager.logs.count) { _ in
-                    if let last = tunnelManager.logs.last {
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.8)
+                )
+                .onChange(of: filteredLogs.count) { _ in
+                    if let last = filteredLogs.last {
                         withAnimation(.easeOut(duration: 0.15)) {
                             proxy.scrollTo(last.id, anchor: .bottom)
                         }
@@ -685,31 +876,44 @@ public struct ContentView: View {
                 }
             }
 
-            HStack {
-                if !tunnelManager.certFingerprint.isEmpty {
-                    Text("证书: \(tunnelManager.certFingerprint.prefix(23))…")
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
+            if !tunnelManager.certFingerprint.isEmpty {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 10))
+                        .foregroundColor(CyberTheme.emerald.opacity(0.85))
+                    Text("SHA256: \(tunnelManager.certFingerprint)")
+                        .font(.system(size: 9.5, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.42))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
                 }
-                Spacer()
-                Button("复制全部") {
-                    tunnelManager.copyAllLogs()
-                    showToast("已复制日志")
-                }
-                .controlSize(.small)
-                .disabled(tunnelManager.logs.isEmpty)
-                Button("清空日志") {
-                    tunnelManager.clearLogs()
-                }
-                .controlSize(.small)
-                .disabled(tunnelManager.logs.isEmpty)
+                .padding(.horizontal, 4)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 18)
         .padding(.bottom, 16)
     }
 
-    // MARK: - Helpers
+    // MARK: - Small Helpers
+
+    private func sectionHeader(_ title: String, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(CyberTheme.cyan)
+            Text(title)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white.opacity(0.75))
+            Spacer()
+        }
+    }
+
+    private var rowDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.06))
+            .frame(height: 1)
+    }
 
     private func handleConnectToggle() {
         if tunnelManager.state.isActive {
@@ -739,20 +943,22 @@ public struct ContentView: View {
     }
 
     private func showToast(_ text: String) {
-        withAnimation { toastMessage = text }
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+            toastMessage = text
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
-            withAnimation {
+            withAnimation(.easeOut(duration: 0.25)) {
                 if toastMessage == text { toastMessage = nil }
             }
         }
     }
 
-    private func logColor(for level: String) -> Color {
+    private func logBadgeColor(_ level: String) -> Color {
         switch level {
-        case "ERROR": return Color(red: 0.85, green: 0.24, blue: 0.24)
-        case "WARN": return Color(red: 0.88, green: 0.54, blue: 0.12)
-        case "DEBUG": return Color.gray
-        default: return Color(red: 0.14, green: 0.48, blue: 0.90)
+        case "ERROR": return CyberTheme.crimson
+        case "WARN": return CyberTheme.amber.opacity(0.92)
+        case "DEBUG": return Color.white.opacity(0.24)
+        default: return CyberTheme.cobalt
         }
     }
 }

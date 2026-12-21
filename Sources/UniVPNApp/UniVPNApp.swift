@@ -31,7 +31,8 @@ struct UniVPNClientApp: App {
                     }
                 }
         }
-        .defaultSize(width: 480, height: 690)
+        .defaultSize(width: 440, height: 700)
+        .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
 
         MenuBarExtra("UniVPN", systemImage: menuBarIcon) {
