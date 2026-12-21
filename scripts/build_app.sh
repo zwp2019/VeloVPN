@@ -6,6 +6,7 @@ cd "$ROOT_DIR"
 
 ARCH="${1:-$(uname -m)}"
 APP_DIR="${2:-$ROOT_DIR/build/VeloVPN.app}"
+SIGN_IDENTITY="${SIGN_IDENTITY:--}"
 if [[ "$APP_DIR" != /* ]]; then
   APP_DIR="$ROOT_DIR/$APP_DIR"
 fi
@@ -71,9 +72,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>1.2.1</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>4</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSHighResolutionCapable</key>
@@ -82,8 +83,16 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 </plist>
 EOF
 
-echo "==> Ad-hoc signing $APP_DIR..."
-codesign --force --deep --sign - "$APP_DIR"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  echo "==> Ad-hoc signing $APP_DIR..."
+  codesign --force --deep --sign - "$APP_DIR"
+else
+  echo "==> Developer ID signing $APP_DIR with '$SIGN_IDENTITY' (Hardened Runtime + timestamp)..."
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$MACOS_DIR/velovpn-core"
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$MACOS_DIR/VeloVPN"
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_DIR"
+  codesign --verify --deep --strict --verbose=2 "$APP_DIR"
+fi
 touch "$APP_DIR"
 
 echo "==> Done! App bundle ready at:"

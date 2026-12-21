@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 import VeloVPNProtocol
 
-private let helperVersion = "1.2.0"
+private let helperVersion = "1.2.1"
 
 private func printHelp() {
     let text = """
