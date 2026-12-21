@@ -228,6 +228,7 @@ public struct ContentView: View {
                 .glassCard(cornerRadius: 20, fillOpacity: 0.055)
             }
             .buttonStyle(.plain)
+            .noSystemFocusRing()
             .help("查看后台免密服务状态")
         }
     }
@@ -350,6 +351,7 @@ public struct ContentView: View {
                     .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .noSystemFocusRing()
                 .disabled(tunnelManager.state == .disconnecting || tunnelManager.isInstallingHelper)
                 .onHover { inside in
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
@@ -450,6 +452,7 @@ public struct ContentView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .noSystemFocusRing()
         .help(copiable ? "点击复制虚拟 IP" : title)
     }
 
@@ -483,6 +486,7 @@ public struct ContentView: View {
                     )
             }
             .buttonStyle(.plain)
+            .noSystemFocusRing()
             .disabled(tunnelManager.isInstallingHelper)
         }
         .padding(.horizontal, 12)
@@ -638,6 +642,7 @@ public struct ContentView: View {
                     .glassCard(cornerRadius: 11, fillOpacity: 0.038)
                 }
                 .buttonStyle(.plain)
+                .noSystemFocusRing()
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 18)
@@ -747,6 +752,7 @@ public struct ContentView: View {
                                     .glassCard(cornerRadius: 9, fillOpacity: 0.09)
                             }
                             .buttonStyle(.plain)
+                            .noSystemFocusRing()
 
                             Button {
                                 tunnelManager.uninstallHelper()
@@ -763,6 +769,7 @@ public struct ContentView: View {
                                     )
                             }
                             .buttonStyle(.plain)
+                            .noSystemFocusRing()
                         } else {
                             Button {
                                 tunnelManager.installHelper(thenConnect: nil)
@@ -778,6 +785,7 @@ public struct ContentView: View {
                                     )
                             }
                             .buttonStyle(.plain)
+                            .noSystemFocusRing()
                         }
                     }
                     .disabled(tunnelManager.isInstallingHelper)

@@ -86,6 +86,15 @@ public extension View {
     func glassCard(cornerRadius: CGFloat = 14, fillOpacity: Double = 0.048, borderOpacity: Double = 1.0) -> some View {
         modifier(GlassCardModifier(cornerRadius: cornerRadius, fillOpacity: fillOpacity, borderOpacity: borderOpacity))
     }
+
+    @ViewBuilder
+    func noSystemFocusRing() -> some View {
+        if #available(macOS 14.0, *) {
+            self.focusEffectDisabled(true)
+        } else {
+            self
+        }
+    }
 }
 
 // MARK: - Custom Animated Pill Segmented Control
@@ -159,6 +168,7 @@ public struct NeonSegmentedControl: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .noSystemFocusRing()
                 .onHover { inside in
                     withAnimation(.easeOut(duration: 0.14)) {
                         hoveredID = inside ? item.id : (hoveredID == item.id ? nil : hoveredID)
@@ -239,6 +249,7 @@ public struct GlassDropdown: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .noSystemFocusRing()
         .disabled(disabled)
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.14)) {
@@ -300,6 +311,7 @@ public struct GlassDropdown: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .noSystemFocusRing()
                             .onHover { inside in
                                 withAnimation(.easeOut(duration: 0.12)) {
                                     hoveredRowID = inside ? profile.id : (hoveredRowID == profile.id ? nil : hoveredRowID)
@@ -338,6 +350,7 @@ public struct GlassDropdown: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .noSystemFocusRing()
                 .padding(.horizontal, 6)
                 .padding(.bottom, 6)
             }
@@ -476,6 +489,7 @@ public struct GlassPasswordField: View {
                     .clipShape(Circle())
             }
             .buttonStyle(.plain)
+            .noSystemFocusRing()
             .help(showPlain ? "隐藏密码" : "显示密码")
         }
         .padding(.horizontal, 12)
@@ -549,6 +563,7 @@ public struct CyberToggle: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .noSystemFocusRing()
     }
 }
 
@@ -585,6 +600,7 @@ public struct GlassIconButton: View {
                 .scaleEffect(isHovering ? 1.03 : 1.0)
         }
         .buttonStyle(.plain)
+        .noSystemFocusRing()
         .help(helpText)
         .onHover { inside in
             withAnimation(.easeOut(duration: 0.14)) {
