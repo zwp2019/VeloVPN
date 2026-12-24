@@ -38,6 +38,7 @@ public final class UtunDevice {
     public private(set) var interfaceName: String = ""
     private var installedRoutes: [String] = []
     private var installedResolverFiles: [String] = []
+    private var readBuffer = [UInt8](repeating: 0, count: 65540)
     private var gatewayBypassHost: String?
     private var tornDown = false
 
@@ -250,16 +251,16 @@ public final class UtunDevice {
     }
 
     /// Blocking read returning raw IPv4 packet (strips 4-byte BSD AF_INET header).
+    /// Reuses an internal buffer to avoid a 64 KB allocation per packet.
     /// Returns nil when device is closed or EOF.
     public func readIPv4Packet() -> Data? {
-        var buffer = [UInt8](repeating: 0, count: 65540)
         while true {
             lock.lock()
             let currentFD = fd
             lock.unlock()
             if currentFD < 0 { return nil }
 
-            let n = Darwin.read(currentFD, &buffer, buffer.count)
+            let n = Darwin.read(currentFD, &readBuffer, readBuffer.count)
             if n < 0 {
                 if errno == EINTR { continue }
                 return nil
@@ -267,8 +268,8 @@ public final class UtunDevice {
             if n < 4 { return nil }
 
             // Check 4-byte big-endian AF_INET family header (00 00 00 02)
-            if buffer[0] == 0x00 && buffer[1] == 0x00 && buffer[2] == 0x00 && buffer[3] == 0x02 {
-                return Data(buffer[4..<n])
+            if readBuffer[0] == 0x00 && readBuffer[1] == 0x00 && readBuffer[2] == 0x00 && readBuffer[3] == 0x02 {
+                return Data(readBuffer[4..<n])
             }
             // Ignore IPv6 or non-IPv4 packets
         }
@@ -280,12 +281,17 @@ public final class UtunDevice {
         lock.unlock()
         guard currentFD >= 0, !ipv4.isEmpty else { return }
 
-        var frame = Data(capacity: 4 + ipv4.count)
-        frame.append(contentsOf: Self.afInetHeaderBE)
-        frame.append(ipv4)
-        frame.withUnsafeBytes { rawBuf in
-            guard let base = rawBuf.baseAddress else { return }
-            _ = Darwin.write(currentFD, base, rawBuf.count)
+        var header: [UInt8] = Self.afInetHeaderBE
+        header.withUnsafeMutableBytes { hdrBuf in
+            ipv4.withUnsafeBytes { pktBuf in
+                guard let hdrBase = hdrBuf.baseAddress,
+                      let pktBase = pktBuf.baseAddress else { return }
+                var iov = [
+                    iovec(iov_base: hdrBase, iov_len: hdrBuf.count),
+                    iovec(iov_base: UnsafeMutableRawPointer(mutating: pktBase), iov_len: pktBuf.count)
+                ]
+                _ = Darwin.writev(currentFD, &iov, 2)
+            }
         }
     }
 

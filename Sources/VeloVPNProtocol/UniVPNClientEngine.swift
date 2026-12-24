@@ -412,6 +412,8 @@ public final class UniVPNClientEngine {
                 return payload
             }
             if cmd == WireCodec.cmdLegacyKickout {
+                let hex = payload.prefix(32).map { String(format: "%02x", $0) }.joined(separator: " ")
+                self.emitLog("WARN", "握手阶段收到网关踢下线 (0x0008, len=\(payload.count)\(hex.isEmpty ? "" : ", data=\(hex)"))")
                 throw WireCodecError.kickedByGateway
             }
         }
@@ -424,8 +426,9 @@ public final class UniVPNClientEngine {
             while let self = self, self.isConnected() {
                 do {
                     let frame = try control.readFrame()
-                    if case .v1(let cmd, _) = frame, cmd == WireCodec.cmdV1Kickout {
-                        self.emitLog("WARN", "已被网关踢下线 (0x32)")
+                    if case .v1(let cmd, let payload) = frame, cmd == WireCodec.cmdV1Kickout {
+                        let hex = payload.prefix(32).map { String(format: "%02x", $0) }.joined(separator: " ")
+                        self.emitLog("WARN", "已被网关踢下线 (0x32, len=\(payload.count)\(hex.isEmpty ? "" : ", data=\(hex)"))")
                         self.disconnect()
                         break
                     }
@@ -548,7 +551,8 @@ public final class UniVPNClientEngine {
                             self.emitLog("DEBUG", "收到 Legacy 心跳回应 (0x0007)")
                         }
                     case WireCodec.cmdLegacyKickout:
-                        self.emitLog("WARN", "已被网关踢下线 (0x0008)")
+                        let hex = payload.prefix(32).map { String(format: "%02x", $0) }.joined(separator: " ")
+                        self.emitLog("WARN", "已被网关踢下线 (0x0008, len=\(payload.count)\(hex.isEmpty ? "" : ", data=\(hex)"))")
                         self.disconnect()
                         return
                     default:
